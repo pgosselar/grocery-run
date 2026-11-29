@@ -97,7 +97,7 @@ export function ListScreen({ id }: { id: string }) {
     }
     for (const s of sections) {
       const its = by.get(s.id);
-      if (its) groups.push({ section: s.id, items: sortItems(its) });
+      if (its) groups.push({ section: s.id, items: sortItems(its, lingering) });
     }
   } else {
     groups.push({ section: "", items: visible });
@@ -111,9 +111,11 @@ export function ListScreen({ id }: { id: string }) {
 
   const openTitles = new Set(items.filter((i) => !i.completed).map((i) => i.title.toLowerCase()));
   const trip = pricesOn ? estimate(items, findProduct) : null;
-  // With prices on, this store's products (most bought first) lead the suggestions, then everything else.
-  // A name typed earlier that a receipt has since tied to a product shows as that product.
-  const suggestions = (pricesOn ? [...catalog.map((p) => p.name), ...history.filter((t) => !findProduct(t))] : history).filter(
+  // Suggestions are always names someone typed ("Lunch meat"), never a receipt's product name ("Dietz & Watson Cantina
+  // Chicken Breast"). With prices on, the ones this store's products are bought under come first, most bought first.
+  const rank = new Map(catalog.map((p, n) => [p.id, n]));
+  const rankOf = (t: string) => rank.get(findProduct(t)?.id ?? "") ?? Infinity;
+  const suggestions = (pricesOn ? [...history].sort((a, b) => rankOf(a) - rankOf(b)) : history).filter(
     (t, n, all) => !openTitles.has(t.toLowerCase()) && all.findIndex((x) => x.toLowerCase() === t.toLowerCase()) === n,
   );
 
@@ -295,8 +297,10 @@ function priceText(item: Item, p: ReturnType<ReturnType<typeof productIndex>>) {
   return c == null ? null : money(c);
 }
 
-function sortItems(items: Item[]) {
-  return [...items].sort((a, b) => Number(a.completed) - Number(b.completed) || a.position - b.position);
+/** Done items sink to the bottom, except one checked off moments ago: it stays put until it disappears. */
+function sortItems(items: Item[], lingering: Set<string>) {
+  const done = (i: Item) => Number(i.completed && !lingering.has(i.id));
+  return [...items].sort((a, b) => done(a) - done(b) || a.position - b.position);
 }
 
 function NewItemRow({
@@ -318,6 +322,8 @@ function NewItemRow({
 }) {
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  // On a phone, tapping a chip can blur the input before the tap lands; the blur mustn't add the half-typed text and close.
+  const tappingChip = useRef(false);
 
   useEffect(() => {
     if (active) inputRef.current?.focus();
@@ -383,6 +389,7 @@ function NewItemRow({
             }
           }}
           onBlur={() => {
+            if (tappingChip.current) return;
             submit();
             setActive(false);
           }}
@@ -395,8 +402,18 @@ function NewItemRow({
             <button
               key={s}
               // Keep the input focused (and the keyboard up) while tapping chips.
-              onPointerDown={(e) => e.preventDefault()}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                tappingChip.current = true;
+              }}
+              // Scrolling the chips instead of tapping one: back to the input.
+              onPointerCancel={() => {
+                tappingChip.current = false;
+                inputRef.current?.focus();
+              }}
+              onPointerUp={() => setTimeout(() => (tappingChip.current = false), 500)}
               onClick={() => {
+                tappingChip.current = false;
                 submit(s);
                 inputRef.current?.focus();
               }}

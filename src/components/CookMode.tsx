@@ -171,9 +171,23 @@ export function CookMode({
   );
 }
 
+/**
+ * iPhones and iPads before iOS 18.4 grant a wake lock in a Home Screen app but don't honour it (WebKit bug 254545),
+ * so there a tiny silent looping video keeps the screen on instead, the way NoSleep.js does. Only there: playing it
+ * can pause music. When the version can't be read (iPadOS can report itself as a Mac), use the video to be safe.
+ */
+function needsVideoWakeLock() {
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!ios) return false;
+  const m = ua.match(/ OS (\d+)_(\d+)/) ?? ua.match(/Version\/(\d+)\.(\d+)/);
+  return !m || Number(m[1]) < 18 || (Number(m[1]) === 18 && Number(m[2]) < 4);
+}
+
 /** Keep the screen on while mounted (where the browser allows it). Re-acquired after the app comes back. */
 function useWakeLock() {
-  const [on, setOn] = useState(false);
+  const [native, setNative] = useState(false);
+  const [video, setVideo] = useState(false);
   useEffect(() => {
     let lock: WakeLockSentinel | null = null;
     let live = true;
@@ -182,20 +196,49 @@ function useWakeLock() {
         if (!("wakeLock" in navigator) || document.visibilityState !== "visible") return;
         lock = await navigator.wakeLock.request("screen");
         if (!live) return void lock.release();
-        setOn(true);
-        lock.addEventListener("release", () => live && setOn(false));
+        setNative(true);
+        lock.addEventListener("release", () => live && setNative(false));
       } catch {
-        setOn(false);
+        setNative(false);
       }
     };
-    const onVisible = () => document.visibilityState === "visible" && acquire();
+
+    // The video needs a tap to start (it has a silent sound track), so it's tried on opening and on every tap until it plays.
+    let el: HTMLVideoElement | null = null;
+    if (needsVideoWakeLock()) {
+      el = document.createElement("video");
+      el.setAttribute("playsinline", "");
+      el.setAttribute("title", "Keeping the screen on");
+      el.src = "/keep-awake.mp4";
+      el.addEventListener("timeupdate", () => {
+        if (el && el.currentTime > 0.5) el.currentTime = Math.random(); // never reaches the end
+      });
+      el.addEventListener("playing", () => live && setVideo(true));
+      el.addEventListener("pause", () => live && setVideo(false));
+    }
+    const play = () => {
+      if (el?.paused && document.visibilityState === "visible") el.play().catch(() => {});
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      void acquire();
+      play();
+    };
     void acquire();
+    play();
     document.addEventListener("visibilitychange", onVisible);
+    document.addEventListener("pointerdown", play, true);
     return () => {
       live = false;
       document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("pointerdown", play, true);
       void lock?.release().catch(() => {});
+      el?.pause();
+      el?.removeAttribute("src");
+      el?.load();
     };
   }, []);
-  return on;
+  // On older iPhones and iPads the native lock claims to be on but isn't; only the video counts there.
+  return needsVideoWakeLock() ? video : native;
 }

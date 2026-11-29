@@ -3,6 +3,7 @@
 // Everything a person confirms is remembered, so a store's receipts need less checking each time.
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
+import { APIConnectionTimeoutError, APIError } from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { Item, PricePoint, PriceUnit, Product, Receipt, ReceiptLine, ReceiptSummary } from "../shared/types.ts";
@@ -305,6 +306,11 @@ async function readReceipt(tag: UsageTag, images: { data: string }[], candidates
         ],
       },
     ],
+  }, {
+    // A long receipt is thousands of tokens to write out: well over the minute that's plenty for a recipe. It runs in
+    // the background, so waiting is fine, and a retry after a timeout would only start the same long answer again.
+    timeout: 4 * 60_000, // (under Node's own 5-minute wait for a response, so this is the error that shows)
+    maxRetries: 0,
   });
   recordUsage(tag, response, response.stop_reason !== "refusal" && response.stop_reason !== "max_tokens" && !!response.parsed_output, startedAt);
   if (response.stop_reason === "refusal") throw new Error("Claude declined to read this photo");
@@ -433,7 +439,11 @@ function startReading(id: string, userId: string, images: string[]) {
       reading = await readReceipt({ userId, listId, use: "receipt" }, images.map((data) => ({ data })), candidates.map((c) => c.label), list.name);
     } catch (err) {
       console.error("receipt reading failed:", err instanceof Error ? err.message : err);
-      return fail("Couldn't read that receipt just now. Try again in a moment.");
+      return fail(
+        err instanceof APIConnectionTimeoutError
+          ? "Reading this receipt took too long. Try again; if it keeps happening, try fewer photos."
+          : `Couldn't read that receipt just now (${err instanceof APIError && err.status ? `Claude error ${err.status}` : err instanceof Error ? err.message.slice(0, 80) : "unknown error"}). Try again in a moment.`,
+      );
     }
     if (!reading.isReceipt || !reading.lines.length) {
       return fail("Couldn't find a receipt in that photo. Try a flat, well-lit shot of the whole thing.");
