@@ -433,7 +433,7 @@ function PersonActions({ user: u, email }: { user: AdminUser; email: boolean }) 
     const text =
       confirm === "temp"
         ? `This replaces ${first}'s password and signs them out everywhere. Use it when they can't sign in.`
-        : `Sign ${first} out on every phone and computer? They'll need to sign in again.`;
+        : `Sign ${first} out on every phone and computer, and disconnect their kitchen screens? They'll need to sign in again.`;
     return (
       <div className="space-y-2 rounded-lg bg-muted p-3">
         <p className="text-sm">{text}</p>

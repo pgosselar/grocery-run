@@ -290,6 +290,23 @@ export interface Recipe extends RecipeDraft {
   /** Everyone's stars, highest first; `me` marks this person's */
   ratings: { name: string; stars: number; me: boolean }[];
   comments: RecipeComment[];
+  /** Null when no kitchen screen would show it; else the last day it was sent to one ("2026-12-28"), if ever */
+  kitchen?: { day: string | null } | null;
+}
+
+/** A kitchen screen (TECHO5's Mealie add-on) that shows its owner's recipes and lists. */
+export interface Screen {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastSeen: number | null;
+}
+
+/** What to type into a new screen's settings. The token is only ever shown this once. */
+export interface NewScreen {
+  screen: Screen;
+  address: string;
+  token: string;
 }
 
 export interface RecipeComment {

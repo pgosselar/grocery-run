@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import {
-  ChefHat, ChevronLeft, Clock, CookingPot, Ellipsis, ExternalLink, ImageOff, ListPlus, Loader2, Pencil, Trash2, Unlink, Users, X,
+  Check, ChefHat, ChevronLeft, Clock, CookingPot, Ellipsis, ExternalLink, ImageOff, ListPlus, Loader2, MonitorSmartphone, Pencil,
+  Trash2, Unlink, Users, X,
 } from "lucide-react";
 import type { Recipe, RecipeLine } from "../../shared/types";
 import { useStore } from "@/lib/store";
-import { cachedRecipe, deleteRecipe, getRecipe, removeDishPhoto, untagRecipe } from "@/lib/recipes";
+import { cachedRecipe, deleteRecipe, getRecipe, removeDishPhoto, setOnKitchen, untagRecipe } from "@/lib/recipes";
 import { goBack, navigate } from "@/lib/router";
 import { LIST_COLORS } from "@/lib/colors";
 import { showToast } from "@/lib/toast";
-import { formatWhen } from "@/lib/utils";
+import { formatWhen, localDay } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -26,6 +27,7 @@ export function RecipeScreen({ id, cook }: { id: string; cook: boolean }) {
   const [addOpen, setAddOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     getRecipe(id).then(setRecipe).catch((e: Error) => setError(e.message));
@@ -59,6 +61,19 @@ export function RecipeScreen({ id, cook }: { id: string; cook: boolean }) {
       showToast(r ? `Removed from ${name}.` : `Removed from ${name}. It's no longer on any of your lists.`);
     } catch (e) {
       showToast(e instanceof Error ? e.message : "Couldn't remove it.");
+    }
+  };
+
+  const onKitchen = recipe.kitchen?.day === localDay();
+  const sendToKitchen = async (on: boolean) => {
+    setSending(true);
+    try {
+      setRecipe(await setOnKitchen(recipe.id, on));
+      showToast(on ? "In today's plan on the kitchen screen." : "Off the kitchen screen's plan.");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Couldn't reach the kitchen screen.");
+    } finally {
+      setSending(false);
     }
   };
 
@@ -99,6 +114,11 @@ export function RecipeScreen({ id, cook }: { id: string; cook: boolean }) {
               <DropdownMenuItem onSelect={() => setAddOpen(true)}>
                 Add to a List <ListPlus />
               </DropdownMenuItem>
+              {onKitchen && (
+                <DropdownMenuItem onSelect={() => sendToKitchen(false)}>
+                  Take off Kitchen Screen <X />
+                </DropdownMenuItem>
+              )}
               {recipe.photo && (
                 <DropdownMenuItem onSelect={removePhoto}>
                   Remove Dish Photo <ImageOff />
@@ -172,6 +192,12 @@ export function RecipeScreen({ id, cook }: { id: string; cook: boolean }) {
             <ListPlus /> Add to List
           </Button>
         </div>
+        {recipe.kitchen && (
+          // Still a button once it's sent: tapping again opens it there again.
+          <Button size="lg" variant="secondary" className="mt-2 w-full" disabled={sending} onClick={() => sendToKitchen(true)}>
+            {onKitchen ? <><Check /> On the Kitchen Screen</> : <><MonitorSmartphone /> Cook on Kitchen Screen</>}
+          </Button>
+        )}
 
         {confirmDelete && (
           <div className="mt-4 space-y-2 rounded-xl bg-card p-4 shadow-sm">

@@ -35,6 +35,18 @@ async function assertPublic(url: URL) {
 
 /** Fetch a public web page as text, following redirects safely. */
 export async function fetchPage(raw: string): Promise<{ html: string; finalUrl: string }> {
+  const { bytes, finalUrl } = await fetchPublic(raw, "text/html,application/xhtml+xml");
+  return { html: bytes.toString("utf8"), finalUrl };
+}
+
+/** Fetch a public picture, of a kind that's safe to pass along. */
+export async function fetchImage(raw: string): Promise<{ bytes: Buffer; type: string }> {
+  const { bytes, type } = await fetchPublic(raw, "image/webp,image/jpeg,image/png");
+  if (!["image/webp", "image/jpeg", "image/png"].includes(type)) throw new FetchError("That isn't a picture we can use.");
+  return { bytes, type };
+}
+
+async function fetchPublic(raw: string, accept: string): Promise<{ bytes: Buffer; type: string; finalUrl: string }> {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -51,7 +63,7 @@ export async function fetchPage(raw: string): Promise<{ html: string; finalUrl: 
         signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           "User-Agent": "Mozilla/5.0 (compatible; LaneNine/1.0; family recipe importer)",
-          Accept: "text/html,application/xhtml+xml",
+          Accept: accept,
           "Accept-Language": "en-US,en;q=0.8",
         },
       });
@@ -85,7 +97,8 @@ export async function fetchPage(raw: string): Promise<{ html: string; finalUrl: 
       }
       chunks.push(value);
     }
-    return { html: Buffer.concat(chunks).toString("utf8"), finalUrl: url.toString() };
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    return { bytes: Buffer.concat(chunks), type, finalUrl: url.toString() };
   }
   throw new FetchError("Too many redirects.");
 }
