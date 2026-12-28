@@ -28,6 +28,9 @@ const SECRET =
     return s;
   })();
 
+/** A MAC only this server can make, for addresses that have to work without signing in. Start `text` with what it's for. */
+export const sign = (text: string) => createHmac("sha256", SECRET).update(text).digest("base64url");
+
 // ---------- cookies ----------
 
 function readCookie(header: string | undefined, name: string): string | undefined {

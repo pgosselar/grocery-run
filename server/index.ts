@@ -12,8 +12,10 @@ import { acceptInvite, inviteFor, onJoin, previewInvite } from "./users.ts";
 import { importPhoto, importRecipe } from "./recipe/index.ts";
 import {
   createRecipe, deleteDishPhoto, deleteRecipe, editRecipe, getDishPhoto, getRecipe, listRecipes, putDishPhoto, recipeShopping,
-  tagRecipe, untagRecipe, rateRecipe, addComment, deleteComment,
+  tagRecipe, untagRecipe, rateRecipe, addComment, deleteComment, sendToKitchen, takeOffKitchen,
 } from "./recipes.ts";
+import { addScreen, getScreens, removeScreen } from "./kitchen.ts";
+import { mealieApi } from "./mealie.ts";
 import { emailReset, inviteSomeone, overview, requireAdmin, revokeInvite, signOutEverywhere, tempPassword } from "./admin.ts";
 import {
   confirmReceipt, deleteReceipt, getCatalog, getPriceHistory, getReceipt, getReceiptPhoto, listReceipts, retryReceipt, scanReceipt, setPrice,
@@ -91,15 +93,26 @@ app.delete("/api/recipe-comments/:commentId", requireAuth, deleteComment);
 app.get("/api/recipes/:id/photo", requireAuth, getDishPhoto);
 app.put("/api/recipes/:id/photo", requireAuth, putDishPhoto);
 app.delete("/api/recipes/:id/photo", requireAuth, deleteDishPhoto);
+app.put("/api/recipes/:id/kitchen", requireAuth, sendToKitchen);
+app.delete("/api/recipes/:id/kitchen/:day", requireAuth, takeOffKitchen);
+
+app.get("/api/screens", requireAuth, getScreens);
+app.post("/api/screens", requireAuth, addScreen);
+app.delete("/api/screens/:id", requireAuth, removeScreen);
+app.use("/api/mealie", mealieApi((actor, ops) => publish(applyOps(actor, ops), "")));
 
 app.post("/api/ops", requireAuth, (req, res) => {
   const { ops, clientId } = (req.body ?? {}) as { ops: Op[]; clientId: string };
   if (!Array.isArray(ops) || ops.length > 500 || !ops.every((o) => o && typeof o.type === "string")) {
     return res.status(400).json({ error: "bad ops" });
   }
-  const user = currentUser(res);
-  const result = applyOps(user, ops);
-  const origin = String(clientId ?? "");
+  const result = applyOps(currentUser(res), ops);
+  publish(result, String(clientId ?? ""));
+  res.json({ version: result.version, applied: result.deliveries.length, rejected: result.rejected });
+});
+
+/** Send applied changes to everyone they concern. `origin` is the phone that made them, which skips its own. */
+function publish(result: ReturnType<typeof applyOps>, origin: string) {
   // Group deliveries per recipient so each person gets one message with only their lists' changes.
   const perUser = new Map<string, Op[]>();
   const refresh = new Set<string>();
@@ -109,8 +122,7 @@ app.post("/api/ops", requireAuth, (req, res) => {
   }
   for (const [u, uops] of perUser) sendTo([u], { type: "ops", ops: uops, version: result.version, origin });
   if (refresh.size) sendTo([...refresh], { type: "refresh" });
-  res.json({ version: result.version, applied: result.deliveries.length, rejected: result.rejected });
-});
+}
 
 // ---------- sharing ----------
 

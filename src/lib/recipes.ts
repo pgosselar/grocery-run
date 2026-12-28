@@ -2,7 +2,7 @@
 // the ones opened on this phone are kept so they can still be read, and cooked from, offline.
 import type { Recipe, RecipeDraft, RecipeImport, RecipeSummary } from "../../shared/types";
 import { RECIPE_CACHE_KEY, api } from "./store";
-import { safeStorage, saveStorage } from "./utils";
+import { localDay, safeStorage, saveStorage } from "./utils";
 
 const KEEP = 40;
 
@@ -153,4 +153,13 @@ export async function deleteComment(commentId: string) {
 
 export function recipeShopping(id: string, listId: string) {
   return api<RecipeImport>("POST", `/api/recipes/${id}/shopping`, { listId });
+}
+
+/** Put a recipe in today's plan on the kitchen screens, or take it off again. */
+export async function setOnKitchen(id: string, on: boolean) {
+  const r = on
+    ? await api<Recipe>("PUT", `/api/recipes/${id}/kitchen`, { day: localDay() })
+    : await api<Recipe>("DELETE", `/api/recipes/${id}/kitchen/${localDay()}`);
+  remember(r);
+  return r;
 }

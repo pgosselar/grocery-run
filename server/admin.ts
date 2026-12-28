@@ -10,6 +10,7 @@ import { db } from "./db.ts";
 import { emailEnabled, escapeHtml, sendEmail } from "./mail.ts";
 import { BACKUP_MIRROR_DIR, DB_PATH } from "./paths.ts";
 import { currentUser, origin, sendResetEmail, userFrom } from "./auth.ts";
+import { removeAllScreens } from "./kitchen.ts";
 import {
   type AppInviteRow, createAppInvite, endAllSessions, hashPassword, isAdmin, listAppInvites, listUsers, normalizeEmail,
   revokeAppInvite, setPassword, userByEmail, userById,
@@ -245,6 +246,7 @@ export function signOutEverywhere(req: Request, res: Response): string | null {
   const user = target(req, res);
   if (!user) return null;
   endAllSessions(user.id);
+  removeAllScreens(user.id);
   res.json({ ok: true });
   return user.id;
 }

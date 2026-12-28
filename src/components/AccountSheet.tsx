@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, LogOut, Receipt, ShieldCheck, SquarePlus } from "lucide-react";
+import { ChevronRight, LogOut, MonitorSmartphone, Receipt, ShieldCheck, SquarePlus } from "lucide-react";
 import { Toggle } from "./ListEditor";
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { signOut, updateAccount, useStore } from "@/lib/store";
 import { navigate } from "@/lib/router";
 import { homeScreenPlatform, isStandalone, showHomeScreenHelp } from "@/lib/homescreen";
 import { Avatar } from "./ShareSheet";
+import { ScreensSheet } from "./ScreensSheet";
 
 export function AccountSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { user, pending } = useStore();
@@ -18,6 +19,7 @@ export function AccountSheet({ open, onClose }: { open: boolean; onClose: () => 
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [screensOpen, setScreensOpen] = useState(false);
 
   useEffect(() => {
     if (!open || !user) return;
@@ -93,6 +95,18 @@ export function AccountSheet({ open, onClose }: { open: boolean; onClose: () => 
           />
         </div>
 
+        <button
+          className="flex w-full items-center gap-3 rounded-xl bg-card px-4 py-3 text-left shadow-sm active:bg-accent"
+          onClick={() => setScreensOpen(true)}
+        >
+          <MonitorSmartphone className="text-primary size-5 shrink-0" />
+          <span className="flex-1">
+            <span className="block font-medium">Kitchen screens</span>
+            <span className="block text-xs text-muted-foreground">Cook from a smart display running TECHO5</span>
+          </span>
+          <ChevronRight className="size-5 text-muted-foreground/60" />
+        </button>
+
         {homeScreenPlatform() && !isStandalone() && (
           <button
             className="flex w-full items-center gap-3 rounded-xl bg-card px-4 py-3 text-left shadow-sm active:bg-accent"
@@ -140,6 +154,7 @@ export function AccountSheet({ open, onClose }: { open: boolean; onClose: () => 
           </Button>
         )}
       </div>
+      <ScreensSheet open={screensOpen} onClose={() => setScreensOpen(false)} />
     </Sheet>
   );
 }

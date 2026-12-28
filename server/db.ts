@@ -128,6 +128,26 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS recipe_comments_recipe ON recipe_comments(recipe_id, created_at);
+  -- Kitchen screens (a TECHO5 device running its Mealie add-on): each has a token of its own, which only
+  -- opens the few read-mostly routes in mealie.ts, as the person who added it.
+  CREATE TABLE IF NOT EXISTS screens (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_seen INTEGER
+  );
+  -- Recipes sent to the kitchen screens, by the sender's own calendar day ("2026-12-28").
+  CREATE TABLE IF NOT EXISTS kitchen_plan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    added_by TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    UNIQUE (recipe_id, day)
+  );
+  CREATE INDEX IF NOT EXISTS kitchen_plan_day ON kitchen_plan(day);
   -- Every Claude call's tokens and estimated cost, for the admin screen. Kept for good: it's tiny.
   CREATE TABLE IF NOT EXISTS claude_usage (
     id TEXT PRIMARY KEY,
@@ -553,7 +573,7 @@ export function snapshot(userId: string): Snapshot {
   const items: Item[] = [];
   const members: Record<string, Member[]> = {};
   for (const l of lists) {
-    for (const r of listItems.all(l.id) as { data: string }[]) items.push(JSON.parse(r.data) as Item);
+    items.push(...itemsOf(l.id));
     members[l.id] = membersOf(l.id);
   }
   return { lists, items, members, version: version() };
@@ -562,6 +582,15 @@ export function snapshot(userId: string): Snapshot {
 export function listById(id: string): GroceryList | null {
   const row = getList.get(id) as { data: string; deleted: number } | undefined;
   return row && !row.deleted ? (JSON.parse(row.data) as GroceryList) : null;
+}
+
+export function itemsOf(listId: string): Item[] {
+  return (listItems.all(listId) as { data: string }[]).map((r) => JSON.parse(r.data) as Item);
+}
+
+export function itemById(id: string): Item | null {
+  const row = getItem.get(id) as { data: string; deleted: number } | undefined;
+  return row && !row.deleted ? (JSON.parse(row.data) as Item) : null;
 }
 
 const historyAll = db.prepare(

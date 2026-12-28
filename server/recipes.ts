@@ -9,6 +9,8 @@ import { categorize, defaultSections } from "../shared/sections.ts";
 import { normalizeTime } from "../shared/time.ts";
 import { db, listById, roleOf, tx } from "./db.ts";
 import { currentUser } from "./auth.ts";
+import { isDay, kitchenFor, planRecipe, tellKitchen, unplanRecipe } from "./kitchen.ts";
+import { isAdmin, listUsers } from "./users.ts";
 import { claudeEnabled, cleanWithClaude } from "./recipe/claude.ts";
 import { parseIngredientsWithRules } from "./recipe/ingredients.ts";
 
@@ -190,7 +192,7 @@ function index(id: string, d: RecipeDraft) {
   );
 }
 
-function recipeFor(id: string, userId: string): Recipe | null {
+export function recipeFor(id: string, userId: string): Recipe | null {
   if (!canSee(id, userId)) return null;
   const row = getRecipeRow.get(id) as
     | { id: string; data: string; created_by: string; creator: string | null; created_at: number; updated_at: number }
@@ -208,6 +210,7 @@ function recipeFor(id: string, userId: string): Recipe | null {
     photo: dishPhoto(id),
     ratings: ratingsOf(id, userId),
     comments: commentsOf(id, userId),
+    kitchen: kitchenFor(id),
   };
 }
 
@@ -422,6 +425,22 @@ function jpeg(v: unknown, max: number): Buffer | null {
   return b.length > 3 && b.length <= max && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? b : null;
 }
 
+/** What a recipe is pictured by: the dish photo (when it was taken), else the source site's image. No check of who's asking. */
+export function recipePicture(id: string): { takenAt?: number; url?: string } | null {
+  const row = getRecipeRow.get(id) as { data: string } | undefined;
+  if (!row) return null;
+  const photo = dishPhoto(id);
+  if (photo) return { takenAt: photo.addedAt };
+  const { image } = JSON.parse(row.data) as RecipeDraft;
+  return image ? { url: image } : null;
+}
+
+/** The dish photo's JPEG, for callers that have already checked who's asking. */
+export function dishPhotoBytes(id: string, size: "full" | "thumb"): Buffer | null {
+  const p = photoBytes.get(id) as { full: Uint8Array; thumb: Uint8Array } | undefined;
+  return p ? Buffer.from(p[size]) : null;
+}
+
 export function getDishPhoto(req: Request, res: Response) {
   const id = String(req.params.id);
   if (!canSee(id, currentUser(res).id)) return notFound(res);
@@ -452,6 +471,31 @@ export function deleteDishPhoto(req: Request, res: Response) {
   const id = String(req.params.id);
   if (!canSee(id, user.id)) return notFound(res);
   deletePhoto.run(id);
+  res.json(recipeFor(id, user.id));
+}
+
+// ---------- kitchen screens ----------
+
+/** Put a recipe in a day's plan on the kitchen screens. The phone says which day it is where it is. */
+export function sendToKitchen(req: Request, res: Response) {
+  const user = currentUser(res);
+  const id = String(req.params.id);
+  if (!canSee(id, user.id)) return notFound(res);
+  const day = (req.body ?? {}).day;
+  if (!isDay(day)) return res.status(400).json({ error: "Which day?" });
+  if (!kitchenFor(id)) return res.status(409).json({ error: "No kitchen screen can show this recipe. Add one under Account." });
+  planRecipe(id, day, user.id);
+  // The webhook opens the server owner's own screen, so other households' recipes don't go to it.
+  if (listUsers().some((u) => isAdmin(u) && canSee(id, u.id))) tellKitchen(id);
+  res.json(recipeFor(id, user.id));
+}
+
+export function takeOffKitchen(req: Request, res: Response) {
+  const user = currentUser(res);
+  const id = String(req.params.id);
+  if (!canSee(id, user.id)) return notFound(res);
+  if (!isDay(req.params.day)) return res.status(400).json({ error: "Which day?" });
+  unplanRecipe(id, req.params.day);
   res.json(recipeFor(id, user.id));
 }
 

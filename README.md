@@ -17,6 +17,7 @@ Shared family grocery lists that work like iOS Reminders. It's an installable PW
 - **History** (the clock icon) for each section shows the last 10 items checked off, with who added and completed each one, and a button to add an item again. The server keeps this log, so it survives **Clear Completed**.
 - **Import from a recipe:** tap **From Recipe**, paste a link, paste the whole recipe as text, or take a **photo** of a cookbook page or recipe card (**Take Photo** opens the camera; **Choose Photos** picks from the library; up to 4 pages; needs Claude), review the cleaned-up items, and add them. Staples like salt and oil, and anything already on the list, start unticked. Each item can go to a different list (milk to Costco, herbs to the market), and the recipe is tagged with every list that got some of it. Each item's notes say which recipe it's for.
 - **Recipes:** imports are saved (switch it off per import) with their steps, photo and a link back to the source. Importing from **Recipes** asks which list it's for, starting on the list this phone used last time; the **Add to** picker stays on the ingredient review too, and changing it moves every ingredient to that list at once. Anyone on a list a recipe was added to can find it under **Recipes** on the home screen, search it (titles, ingredients and steps), filter by list, edit it, add its ingredients to any list again, and open **Cook**: big type, tick-off ingredients, step-by-step with Next/Back, and the screen kept awake (on iPhones and iPads before iOS 18.4, whose Home Screen apps ignore the wake lock, by a tiny silent looping video, `public/keep-awake.mp4`, from NoSleep.js, MIT). **Dish photos:** anyone who can see a recipe can give it a photo of the finished dish (tap **Add a photo of the dish**, or **Your photo** / **Change** on the picture). Tapping **Done** at the end of cooking offers the camera too. The photo replaces the source site's picture. **Ratings & comments:** everyone rates a recipe 1–5 stars (tap your stars again to take it back); the recipe box shows the average. Comments ("made it Sunday, needed more salt") sit at the bottom of the recipe; people delete their own, and whoever saved the recipe can delete any. Whoever saved a recipe can delete it; anyone else can remove it from their lists.
+- **Cook on a kitchen screen:** with a smart display running TECHO5 set up (see [Kitchen screens](#kitchen-screens-optional)), every recipe gets a **Cook on Kitchen Screen** button that puts it in today's plan there: ingredients, one step at a time, timers from the step's own words, and the screen kept on. The display also shows your lists, with items to check off.
 - **Suggestions** from past items as you type
 - **Live sync:** websockets push every change to the other phones instantly.
 - **Works offline.** Changes queue on the phone and sync when signal comes back. Conflicts resolve last-write-wins.
@@ -123,6 +124,39 @@ The sign-in screen then shows **Forgot password?**, which emails a one-hour, sin
 
 A Google account with the same email as an existing account gets connected to it. Because emails on password accounts aren't verified, connecting Google removes that account's password and signs out its other sessions; the person can add a new password under **Account**. New Google users still need an invite link.
 
+### Kitchen screens (optional)
+
+A smart display running [TECHO5](https://github.com/HuskerMinion/techo5) (a Lenovo ThinkSmart View, an Echo Show) can show Lane Nine through TECHO5's [Mealie add-on](https://github.com/nachtschatt3n/techo5-mealie). You don't need Mealie: `server/mealie.ts` answers the few Mealie requests the add-on makes.
+
+1. In the app, open **Account** → **Kitchen screens**, name the screen and tap **Add**. Keep that page open: the token is only shown once.
+2. On the display's setup page, go to **System** → **Add-ons**, install **Mealie** and open its settings. Paste in the address (`https://<your domain>/api/mealie`) and the token, then press **Test**. It should say "signed in".
+3. To say "next step" with your hands full, import the add-on's [voice blueprint](https://github.com/nachtschatt3n/techo5-mealie/blob/main/blueprints/automation/techo5_mealie_by_voice.yaml) into Home Assistant.
+
+If something in front of the domain (Cloudflare's bot checks, say) blocks the display, use `http://<server IP>:3001/api/mealie` instead. The token then crosses your home network unencrypted.
+
+A screen acts as whoever added it: it shows their lists and recipes, and what's checked off on it is credited to them. Its token can't open anything else in the app. Removing the screen, or **Sign Out Everywhere** on the admin screen, cuts it off; changing your password doesn't.
+
+What the add-on can't do: browse all your recipes (only the ones sent to it that day), tick off ingredients as you cook, or change amounts with the servings. Ingredients are kept as written, so **−** and **+** there change only the number of servings.
+
+**Opening the recipe right away.** The add-on re-reads its plan every five minutes, so a recipe can take that long to appear if the plan is already up; saying "what are we cooking today" fetches it at once. To have the button open the recipe on the screen itself, add this automation to Home Assistant, with your display's name in place of `kitchen` and a long random `webhook_id`:
+
+```yaml
+alias: Lane Nine, cook on kitchen screen
+triggers:
+  - trigger: webhook
+    webhook_id: lane-nine-CHANGE-ME
+    allowed_methods: [POST]
+    local_only: true
+actions:
+  - action: esphome.kitchen_addon_command
+    data:
+      addon: techo5-mealie
+      command: show
+      args: "{{ {'page': 'recipe', 'recipe': trigger.json.recipe} | to_json }}"
+```
+
+Then set `KITCHEN_WEBHOOK_URL=http://<Home Assistant>:8123/api/webhook/lane-nine-CHANGE-ME` in `.env` and run `docker compose up -d`. There's one address for the whole server, so it's only called for recipes an admin can see: other households' recipes stay off your screen.
+
 ### Nginx Proxy Manager
 
 Add a Proxy Host with these settings:
@@ -138,11 +172,12 @@ Add a Proxy Host with these settings:
 | `BACKUP_DIR` | `data/backups` | Nightly backups |
 | `BACKUP_MIRROR_DIR` | *(unset)* | A second folder for each backup, ideally another machine's |
 | `PUBLIC_URL` | from request | The app's address (https://lanenine.app), used in invite, reset, and Google links. Page loads at any other address that reaches the server (such as the old gr.homelab.gosselar.com) are redirected here, and an old Home Screen copy shows how to move. |
-| `SESSION_SECRET` | stored in DB | Signs the Google sign-in handshake |
+| `SESSION_SECRET` | stored in DB | Signs the Google sign-in handshake, and the picture links kitchen screens use |
 | `SIGNUPS` | `invite` | `open` lets anyone create an account without an invite |
 | `RESEND_API_KEY`, `EMAIL_FROM` | *(unset)* | Password reset and invite emails |
 | `ADMIN_EMAILS` | first account | Comma-separated emails that can open the admin screen |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | *(unset)* | Continue with Google |
+| `KITCHEN_WEBHOOK_URL` | *(unset)* | A Home Assistant webhook to call when a recipe is sent to a kitchen screen |
 | `ANTHROPIC_API_KEY` | *(unset)* | Optional. Recipe import uses Claude to clean up ingredients, and falls back to the built-in rules if the call fails. |
 | `RECIPE_MODEL` | `claude-opus-5-5` | Claude model for recipe cleanup |
 

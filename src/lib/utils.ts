@@ -43,6 +43,12 @@ export function saveStorage(key: string, value: unknown) {
   }
 }
 
+/** Today where this phone is, as "2026-12-28". */
+export function localDay() {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+}
+
 /** "Today, 7:42 PM" · "Yesterday, 9:05 AM" · "Mon, Nov 3, 7:42 PM" · "Nov 3, 2025, 7:42 PM" */
 export function formatWhen(ts: number) {
   const d = new Date(ts);
