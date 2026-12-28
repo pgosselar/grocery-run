@@ -7,7 +7,7 @@ import { APIConnectionTimeoutError, APIError } from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { Item, PricePoint, PriceUnit, Product, Receipt, ReceiptLine, ReceiptSummary } from "../shared/types.ts";
-import { db, listById, onCheckOff, roleOf, tx } from "./db.ts";
+import { db, listById, meta, onCheckOff, roleOf, setMetaValue, tx } from "./db.ts";
 import { currentUser } from "./auth.ts";
 import { MODEL, claudeEnabled, client } from "./recipe/claude.ts";
 import { recordUsage, type UsageTag } from "./usage.ts";
@@ -60,14 +60,14 @@ const putAlias = db.prepare(
   "INSERT INTO product_aliases(list_id, alias, product_id) VALUES(?, ?, ?) ON CONFLICT(list_id, alias) DO UPDATE SET product_id = excluded.product_id",
 );
 const insertPrice = db.prepare(
-  "INSERT INTO prices(product_id, price_cents, unit, paid_cents, observed_at, receipt_id, source, added_by) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+  "INSERT INTO prices(product_id, price_cents, unit, paid_cents, observed_at, receipt_id, source, added_by, label) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
 );
 const latestPrice = db.prepare("SELECT * FROM prices WHERE product_id = ? ORDER BY observed_at DESC, rowid DESC LIMIT 1");
 const setProductPrice = db.prepare(
   "UPDATE products SET price_cents = ?, price_unit = ?, paid_cents = ?, price_at = ?, price_source = ? WHERE id = ?",
 );
 const priceHistory = db.prepare(`
-  SELECT p.price_cents, p.unit, p.paid_cents, p.observed_at, p.source, r.store
+  SELECT p.price_cents, p.unit, p.paid_cents, p.observed_at, p.source, p.label, r.store
   FROM prices p LEFT JOIN receipts r ON r.id = p.receipt_id
   WHERE p.product_id = ? ORDER BY p.observed_at DESC LIMIT 20
 `);
@@ -156,7 +156,7 @@ export function setPrice(req: Request, res: Response) {
   tx(() => {
     const p = findOrCreate(listId, title);
     if (cents === null) deleteManualPrices.run(p.id);
-    else insertPrice.run(p.id, cents, u, null, Date.now(), null, "manual", currentUser(res).id);
+    else insertPrice.run(p.id, cents, u, null, Date.now(), null, "manual", currentUser(res).id, null);
     refreshPrice(p.id);
   });
   res.json({ ok: true });
@@ -174,6 +174,7 @@ export function getPriceHistory(req: Request, res: Response) {
     at: Number(r.observed_at),
     source: r.source as PricePoint["source"],
     store: (r.store as string | null) ?? null,
+    label: typeof r.label === "string" && keyOf(r.label) !== p.name_key ? r.label : null,
   }));
   res.json({ history });
 }
@@ -233,6 +234,42 @@ db.exec(`
     SELECT 1 FROM receipts s WHERE s.list_id = receipts.list_id AND s.status = 'saved'
       AND s.purchased_at = receipts.purchased_at AND s.total_cents IS receipts.total_cents)
 `);
+
+/**
+ * Once: products used to take the receipt's name when they matched a list item, so "Lunch meat" became
+ * "Dietz & Watson Cantina Chicken Breast". Give them back the name the family last put on the list
+ * (the receipt name stays as an alias), and label each receipt price with what that receipt called it.
+ */
+if (!meta("products.family-names")) {
+  tx(() => {
+    const saved = db.prepare("SELECT id, list_id, data FROM receipts WHERE status = 'saved' ORDER BY COALESCE(purchased_at, created_at)").all() as {
+      id: string;
+      list_id: string;
+      data: string;
+    }[];
+    const labelPrice = db.prepare(`UPDATE prices SET label = ? WHERE rowid = (
+      SELECT rowid FROM prices WHERE receipt_id = ? AND product_id = ? AND label IS NULL ORDER BY price_cents = ? DESC, rowid LIMIT 1)`);
+    const familyName = new Map<string, { listId: string; title: string }>();
+    for (const r of saved) {
+      for (const l of (JSON.parse(r.data) as StoredReceipt).lines) {
+        if (l.skip || !l.productId) continue;
+        labelPrice.run(l.name, r.id, l.productId, l.unitPriceCents);
+        if (l.itemTitle?.trim()) familyName.set(l.productId, { listId: r.list_id, title: l.itemTitle.trim().replace(/\s+/g, " ") });
+      }
+    }
+    let renamed = 0;
+    for (const [id, { listId, title }] of familyName) {
+      const p = productById.get(id, listId) as ProductRow | undefined;
+      const key = keyOf(title);
+      if (!p || !key || key === p.name_key || productByKey.get(listId, key)) continue;
+      putAlias.run(listId, `name:${p.name_key}`, p.id);
+      renameProduct.run(title.slice(0, 120), key, p.id);
+      renamed++;
+    }
+    setMetaValue("products.family-names", String(Date.now()));
+    console.log(`products: gave ${renamed} back their names from the list`);
+  });
+}
 
 interface StoredReceipt {
   subtotalCents: number | null;
@@ -467,6 +504,7 @@ function startReading(id: string, userId: string, images: string[]) {
       let productId: string | null = null;
       let name = l.name.trim() || l.text;
       let status: ReceiptLine["status"] = "new";
+      // A match keeps the family's name for it ("Lunch meat"); the brand goes with the price as its label.
       if (known) {
         productId = known.id;
         name = known.name;
@@ -474,7 +512,8 @@ function startReading(id: string, userId: string, images: string[]) {
       } else if (cand) {
         // Layers 2 and 3: Claude matched it to the trip or to something bought here before.
         productId = cand.productId;
-        if (cand.productId && !cand.title) name = (productById.get(cand.productId, listId) as unknown as ProductRow).name;
+        if (cand.productId) name = (productById.get(cand.productId, listId) as unknown as ProductRow).name;
+        else if (cand.title?.trim()) name = cand.title.trim().replace(/\s+/g, " ");
         status = l.sure ? "high" : "low";
       } else if (!l.sure) status = "low";
       lines.push({
@@ -488,6 +527,7 @@ function startReading(id: string, userId: string, images: string[]) {
         totalCents: total,
         discountCents: cents(l.discount) ?? 0,
         name,
+        label: l.name.trim() || l.text,
         productId,
         itemTitle: cand?.title ?? null,
         status,
@@ -585,7 +625,7 @@ export function confirmReceipt(req: Request, res: Response) {
       if (line.code) putAlias.run(listId, `code:${keyOf(line.code)}`, p.id);
       if (keyOf(line.text)) putAlias.run(listId, `text:${keyOf(line.text)}`, p.id);
       if (line.itemTitle && keyOf(line.itemTitle) !== p.name_key) putAlias.run(listId, `name:${keyOf(line.itemTitle)}`, p.id);
-      insertPrice.run(p.id, line.unitPriceCents, line.weightUnit ?? "each", line.totalCents, at, receipt.id, "receipt", user);
+      insertPrice.run(p.id, line.unitPriceCents, line.weightUnit ?? "each", line.totalCents, at, receipt.id, "receipt", user, line.label ?? line.name);
       boughtAtLeastOnce.run(at, p.id);
       touched.add(p.id);
       count++;

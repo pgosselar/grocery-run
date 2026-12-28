@@ -390,8 +390,9 @@ function ReceiptReview({
         )}
 
         <p className="px-1 text-sm text-muted-foreground">
-          Fix any names that are wrong, and tap <X className="inline size-3.5" /> on anything that shouldn't count. Names you save
-          here are matched automatically next time.
+          Names are what you call things; the brand from the receipt is kept with each price. Fix anything that's wrong, and
+          tap <X className="inline size-3.5" /> on anything that shouldn't count. What you save here is matched automatically
+          next time.
         </p>
 
         {rest.length > 0 && (
@@ -447,6 +448,9 @@ function ReceiptReview({
   );
 }
 
+/** Same words, ignoring case and punctuation. */
+const same = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9%]+/g, " ").trim() === b.toLowerCase().replace(/[^a-z0-9%]+/g, " ").trim();
+
 const BADGE: Record<ReceiptLine["status"], { label: string; className: string }> = {
   known: { label: "Matched before", className: "text-green-700 bg-green-500/10" },
   high: { label: "Matched", className: "text-green-700 bg-green-500/10" },
@@ -460,8 +464,9 @@ function LineRow({ line, edit, onChange, color }: { line: ReceiptLine; edit: Edi
     line.weight && line.weightUnit ? `${line.weight} ${line.weightUnit} @ ${money(line.unitPriceCents)}${unitLabel(line.weightUnit)}` : null,
     !line.weight && line.quantity > 1 ? `${line.quantity} @ ${money(line.unitPriceCents)}` : null,
     line.discountCents ? `saved ${money(line.discountCents)}` : null,
-    line.itemTitle ? `on the list as “${line.itemTitle}”` : null,
+    line.itemTitle && !same(line.itemTitle, edit.name) ? `on the list as “${line.itemTitle}”` : null,
   ].filter(Boolean);
+  const label = line.label && !same(line.label, edit.name) ? line.label : null;
   return (
     <li className={cn("px-4 py-2.5", edit.skip && "opacity-45")}>
       <div className="flex items-center gap-2">
@@ -486,6 +491,7 @@ function LineRow({ line, edit, onChange, color }: { line: ReceiptLine; edit: Edi
           {edit.skip ? <Check className="size-4.5" /> : <X className="size-4.5" />}
         </button>
       </div>
+      {label && <div className="mt-1 truncate text-xs text-muted-foreground">{label}</div>}
       {detail.length > 0 && <div className="mt-1 text-xs text-muted-foreground">{detail.join(" · ")}</div>}
     </li>
   );

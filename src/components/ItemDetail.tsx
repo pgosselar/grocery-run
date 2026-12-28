@@ -137,12 +137,15 @@ export function ItemDetail({ itemId, onClose, color }: { itemId: string | null; 
             {pricesOn && history.length > 0 && (
               <div className="space-y-0.5 px-4 py-2 text-xs text-muted-foreground">
                 {history.slice(0, 4).map((h, n) => (
-                  <div key={n} className="flex justify-between gap-3">
-                    <span className="truncate">
-                      {h.source === "receipt" ? `Paid at ${h.store ?? list?.name}` : "Typed in"} ·{" "}
-                      {new Date(h.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                    </span>
-                    <span className="tabular-nums">{money(h.priceCents)}{unitLabel(h.unit)}</span>
+                  <div key={n}>
+                    <div className="flex justify-between gap-3">
+                      <span className="truncate">
+                        {new Date(h.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·{" "}
+                        {h.source === "receipt" ? h.store ?? list?.name : "Typed in"}
+                      </span>
+                      <span className="tabular-nums">{money(h.priceCents)}{unitLabel(h.unit)}</span>
+                    </div>
+                    {h.label && <div className="mb-1 truncate pl-3 text-foreground/70">{h.label}</div>}
                   </div>
                 ))}
               </div>
